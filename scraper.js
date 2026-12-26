@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { parse } from "csv-parse/sync";
-import { writeResultsCsv } from "./csvWriter.js";
+import { appendResultCsv, initializeResultsCsv } from "./csvWriter.js";
+import { readExcelLocations, getInputType } from "./excelInput.js";
 
 const FACEBOOK_URL = "https://www.facebook.com/marketplace/";
 
@@ -229,26 +230,28 @@ function extractLocations(csvText) {
 async function loadLocations() {
   const argumentPath = process.argv[2];
 
-  let csvPath;
+  let inputPath;
 
   if (argumentPath) {
-    csvPath = path.resolve(argumentPath);
+    inputPath = path.resolve(argumentPath);
   } else {
     console.log("");
-    console.log("📄 Masukkan path file CSV:");
+    console.log("📄 Masukkan path file Excel/CSV:");
 
-    csvPath = path.resolve(await ask("> "));
+    inputPath = path.resolve(await ask("> "));
   }
 
-  if (!fs.existsSync(csvPath)) {
-    throw new Error(`File tidak ditemukan:\n${csvPath}`);
+  const inputType = getInputType(inputPath);
+  if (!fs.existsSync(inputPath)) {
+    throw new Error(`File tidak ditemukan:\n${inputPath}`);
   }
 
   console.log("");
-  console.log(`📁 CSV: ${csvPath}`);
+  console.log(`📁 Input ${inputType.toUpperCase()}: ${inputPath}`);
 
-  const csvText = fs.readFileSync(csvPath, "utf8");
-  const locations = extractLocations(csvText);
+  const locations = inputType === "xlsx"
+    ? await readExcelLocations(inputPath)
+    : extractLocations(fs.readFileSync(inputPath, "utf8"));
 
   // Dedupe case-insensitive: "Abar-Abir" dan "Abar-abir" adalah
   // lokasi yang SAMA, cuma beda kapitalisasi (biasanya karena CSV
@@ -917,6 +920,7 @@ async function main() {
     console.log("========================================");
 
     const locations = await loadLocations();
+    initializeResultsCsv(CSV_OUTPUT_FILE);
 
     console.log("");
     console.log("🚀 Menjalankan Chromium...");
@@ -1020,7 +1024,7 @@ async function main() {
 
       saveResults(results);
       saveErrors(errors);
-      writeResultsCsv(results, CSV_OUTPUT_FILE);
+      appendResultCsv(results[results.length - 1], CSV_OUTPUT_FILE);
 
       console.log("💾 JSON + CSV progress tersimpan.");
 

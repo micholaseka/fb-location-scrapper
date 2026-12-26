@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "csv-parse": "^7.0.2",
+    "exceljs": "^4.4.0",
     "playwright": "^1.62.0"
   },
   "devDependencies": {
@@ -27,6 +28,8 @@
       "electron/**/*",
       "renderer/**/*",
       "scraper.js",
+      "excelInput.js",
+      "daftar-kabupaten-kota-di-indonesia-excel.xlsx",
       "csvWriter.js",
       "package.json"
     ],

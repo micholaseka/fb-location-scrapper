@@ -1,3 +1,5 @@
+import { applyDefaultInput } from "./defaultInput.js";
+
 const csvPath = document.getElementById("csvPath");
 
 const selectCsv = document.getElementById("selectCsv");
@@ -120,8 +122,13 @@ function parseProgress(message) {
 }
 
 // ========================================
-// PILIH CSV
+// DEFAULT INPUT + FILE PICKER
 // ========================================
+
+window.electronAPI.getDefaultInput().then((filePath) => {
+  applyDefaultInput(csvPath, filePath);
+  setStatus("Excel siap", "ready");
+});
 
 selectCsv.addEventListener("click", async () => {
   addLog("📂 Membuka file picker...");
@@ -130,20 +137,20 @@ selectCsv.addEventListener("click", async () => {
     const filePath = await window.electronAPI.selectCsv();
 
     if (!filePath) {
-      addLog("⚠️ Pemilihan CSV dibatalkan.");
+      addLog("⚠️ Pemilihan Excel/CSV dibatalkan.");
 
       return;
     }
 
     csvPath.value = filePath;
 
-    setStatus("CSV siap", "ready");
+    setStatus("Input siap", "ready");
 
-    addLog(`✅ CSV dipilih: ${filePath}`);
+    addLog(`✅ Input dipilih: ${filePath}`);
   } catch (error) {
     console.error(error);
 
-    addLog(`❌ Gagal memilih CSV: ${error.message}`);
+    addLog(`❌ Gagal memilih Excel/CSV: ${error.message}`);
   }
 });
 
@@ -153,16 +160,16 @@ selectCsv.addEventListener("click", async () => {
 
 startButton.addEventListener("click", async () => {
   if (!csvPath.value) {
-    addLog("⚠️ Pilih file CSV terlebih dahulu.");
+    addLog("⚠️ Pilih file Excel/CSV terlebih dahulu.");
 
-    setStatus("Pilih CSV", "warning");
+    setStatus("Pilih input", "warning");
 
     return;
   }
 
   addLog("🚀 Memulai scraper...");
 
-  addLog(`📄 CSV: ${csvPath.value}`);
+  addLog(`📄 Input: ${csvPath.value}`);
 
   setStatus("Berjalan", "running");
 

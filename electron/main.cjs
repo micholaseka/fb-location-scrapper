@@ -43,18 +43,22 @@ function createWindow() {
 }
 
 // ========================================
-// PILIH CSV
+// PILIH INPUT
 // ========================================
+
+ipcMain.handle("get-default-input", () =>
+  path.join(app.getAppPath(), "daftar-kabupaten-kota-di-indonesia-excel.xlsx"),
+);
 
 ipcMain.handle("select-csv", async () => {
   const result = await dialog.showOpenDialog({
-    title: "Pilih File CSV",
+    title: "Pilih File Excel/CSV",
     properties: ["openFile"],
 
     filters: [
       {
-        name: "CSV Files",
-        extensions: ["csv"],
+        name: "Excel/CSV Files",
+        extensions: ["xlsx", "csv"],
       },
       {
         name: "All Files",
@@ -80,7 +84,7 @@ ipcMain.handle("start-scraping", async (event, csvFilePath) => {
   }
 
   if (!csvFilePath) {
-    throw new Error("File CSV belum dipilih.");
+    throw new Error("File Excel/CSV belum dipilih.");
   }
 
   console.log("");

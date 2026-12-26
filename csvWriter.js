@@ -54,30 +54,34 @@ const HEADERS = [
  *   - "" (kosong) -> keyword ini punya >2 hasil autocomplete, jadi
  *                    verifikasi apply+URL di-skip sepenuhnya
  */
-export function writeResultsCsv(results, outputFile) {
-  const rows = [HEADERS];
-
-  for (const record of results) {
-    if (record.results?.length) {
-      for (const item of record.results) {
-        rows.push([
-          record.keyword,
-          item.name,
-          item.detail,
-          item.activeCity ?? "",
-          item.activeRadius ?? "",
-          record.status,
-          item.urlStatus ?? "",
-          item.url ?? "",
-        ]);
-      }
-    } else {
-      rows.push([record.keyword, "", "", "", "", record.status, "", ""]);
-    }
+function recordRows(record) {
+  if (record.results?.length) {
+    return record.results.map((item) => [
+      record.keyword,
+      item.name,
+      item.detail,
+      item.activeCity ?? "",
+      item.activeRadius ?? "",
+      record.status,
+      item.urlStatus ?? "",
+      item.url ?? "",
+    ]);
   }
 
-  const csv = rows.map((row) => row.map(escapeCsvValue).join(",")).join("\r\n");
+  return [[record.keyword, "", "", "", "", record.status, "", ""]];
+}
 
+export function initializeResultsCsv(outputFile) {
   fs.mkdirSync(path.dirname(outputFile), { recursive: true });
-  fs.writeFileSync(outputFile, `\ufeff${csv}\r\n`, "utf8");
+  fs.writeFileSync(outputFile, `\ufeff${HEADERS.map(escapeCsvValue).join(",")}\r\n`, "utf8");
+}
+
+export function appendResultCsv(record, outputFile) {
+  const rows = recordRows(record).map((row) => row.map(escapeCsvValue).join(",")).join("\r\n");
+  fs.appendFileSync(outputFile, `${rows}\r\n`, "utf8");
+}
+
+export function writeResultsCsv(results, outputFile) {
+  initializeResultsCsv(outputFile);
+  for (const record of results) appendResultCsv(record, outputFile);
 }
