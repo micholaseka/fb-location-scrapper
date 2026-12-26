@@ -4,7 +4,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { parse } from "csv-parse/sync";
 import { appendResultCsv, initializeResultsCsv } from "./csvWriter.js";
-import { readExcelLocations, getInputType } from "./excelInput.js";
+import { readExcelLocations, getInputType, normalizeLocationKeyword } from "./excelInput.js";
 
 const FACEBOOK_URL = "https://www.facebook.com/marketplace/";
 
@@ -249,9 +249,10 @@ async function loadLocations() {
   console.log("");
   console.log(`📁 Input ${inputType.toUpperCase()}: ${inputPath}`);
 
-  const locations = inputType === "xlsx"
+  const locations = (inputType === "xlsx"
     ? await readExcelLocations(inputPath)
-    : extractLocations(fs.readFileSync(inputPath, "utf8"));
+    : extractLocations(fs.readFileSync(inputPath, "utf8")))
+    .map(normalizeLocationKeyword);
 
   // Dedupe case-insensitive: "Abar-Abir" dan "Abar-abir" adalah
   // lokasi yang SAMA, cuma beda kapitalisasi (biasanya karena CSV

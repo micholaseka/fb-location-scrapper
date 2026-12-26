@@ -8,6 +8,10 @@ export function getInputType(filePath) {
   throw new Error(`Unsupported input file extension: ${extension || '(none)'}`);
 }
 
+export function normalizeLocationKeyword(location) {
+  return location.replace(/^(?:Kabupaten|Kota)\s+/i, '');
+}
+
 export function locationsFromRows(values) {
   const seen = new Set();
   const locations = [];

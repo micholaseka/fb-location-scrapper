@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { locationsFromRows, getInputType, readExcelLocations } from './excelInput.js';
+import { locationsFromRows, getInputType, normalizeLocationKeyword, readExcelLocations } from './excelInput.js';
 import { applyDefaultInput } from './renderer/defaultInput.js';
 
 const values = [
@@ -21,6 +21,9 @@ assert.deepEqual(locationsFromRows(values), ['Kabupaten Bandung', 'Kota Bandung'
 assert.deepEqual(locationsFromRows([['judul'], [null]]), []);
 assert.equal(getInputType('locations.XLSX'), 'xlsx');
 assert.equal(getInputType('locations.csv'), 'csv');
+assert.equal(normalizeLocationKeyword('Kabupaten Aceh Barat'), 'Aceh Barat');
+assert.equal(normalizeLocationKeyword('kota Bandung'), 'Bandung');
+assert.equal(normalizeLocationKeyword('Kabupaten'), 'Kabupaten');
 assert.throws(() => getInputType('locations.txt'), /unsupported/i);
 const input = { value: '' };
 input.value = '/picked.csv';
