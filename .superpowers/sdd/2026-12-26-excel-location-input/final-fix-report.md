@@ -40,7 +40,7 @@ Missing workbook test asserts rejection. Empty workbook is generated with ExcelJ
 
 Recorded after verification in this commit:
 
-- SHA: `47cef63a2b2971d943ba4dc324f1144b1bfc3dc2`
+- SHA: `cfe66b3e961c9b55524c93eceb03f1dff58deffc`
 - Subject: `Fix renderer default input race`
 
 ## Concerns
