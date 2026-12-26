@@ -1,3 +1,5 @@
+import { applyDefaultInput } from "./defaultInput.js";
+
 const csvPath = document.getElementById("csvPath");
 
 const selectCsv = document.getElementById("selectCsv");
@@ -124,7 +126,7 @@ function parseProgress(message) {
 // ========================================
 
 window.electronAPI.getDefaultInput().then((filePath) => {
-  csvPath.value = filePath;
+  applyDefaultInput(csvPath, filePath);
   setStatus("Excel siap", "ready");
 });
 
