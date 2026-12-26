@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { parse } from "csv-parse/sync";
-import { writeResultsCsv } from "./csvWriter.js";
+import { appendResultCsv, initializeResultsCsv } from "./csvWriter.js";
 import { readExcelLocations, getInputType } from "./excelInput.js";
 
 const FACEBOOK_URL = "https://www.facebook.com/marketplace/";
@@ -920,6 +920,7 @@ async function main() {
     console.log("========================================");
 
     const locations = await loadLocations();
+    initializeResultsCsv(CSV_OUTPUT_FILE);
 
     console.log("");
     console.log("🚀 Menjalankan Chromium...");
@@ -1023,7 +1024,7 @@ async function main() {
 
       saveResults(results);
       saveErrors(errors);
-      writeResultsCsv(results, CSV_OUTPUT_FILE);
+      appendResultCsv(results[results.length - 1], CSV_OUTPUT_FILE);
 
       console.log("💾 JSON + CSV progress tersimpan.");
 
