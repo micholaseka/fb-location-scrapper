@@ -11,7 +11,7 @@ export function getInputType(filePath) {
 export function normalizeLocationKeyword(location, locationLevel = 'kabupaten-kota') {
   if (typeof location !== 'string') return '';
   const name = location.trim().replace(/^\d+\.\s*/, '').replace(/\s+/g, ' ');
-  if (!name || /^(?:daftar\b|provinsi\b)/i.test(name) || /^(?:nama\s+)?(?:kabupaten(?:\/kota)?|kota|kecamatan|lokasi)$/i.test(name)) {
+  if (!name || /^\d+(?:[.,]\d+)*$/.test(name) || /^(?:daftar\b|provinsi\b)/i.test(name) || /^(?:nama\s+)?(?:kabupaten(?:\/kota)?|kota|kecamatan|lokasi)$/i.test(name)) {
     return '';
   }
 

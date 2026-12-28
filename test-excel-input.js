@@ -15,6 +15,7 @@ const values = [
   ['4. Kota Cimahi'],
   ['Aceh Barat'],
   [42],
+  ['42'],
   ['Kabupaten tanpa nomor'],
   ['5. Kota'],
 ];
