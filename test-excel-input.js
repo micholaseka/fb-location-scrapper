@@ -13,17 +13,29 @@ const values = [
   ['2. Kota Bandung'],
   ['3. kabupaten BANDUNG'],
   ['4. Kota Cimahi'],
+  ['Aceh Barat'],
   [42],
   ['Kabupaten tanpa nomor'],
   ['5. Kota'],
 ];
-assert.deepEqual(locationsFromRows(values), ['Kabupaten Bandung', 'Kota Bandung', 'Kota Cimahi']);
-assert.deepEqual(locationsFromRows([['judul'], [null]]), []);
+assert.deepEqual(locationsFromRows(values), ['Bandung', 'Cimahi', 'Aceh Barat', 'tanpa nomor']);
+assert.deepEqual(locationsFromRows([['Lokasi'], [null]]), []);
+assert.deepEqual(locationsFromRows([
+  ['Daftar Kecamatan'],
+  ['Provinsi Jawa Barat'],
+  ['1. Kecamatan Cibeunying Kaler'],
+  ['Kecamatan Sukajadi'],
+  ['2. Kabupaten Bandung'],
+  ['Nama Kecamatan'],
+  [null],
+  [42],
+], 'kecamatan'), ['Cibeunying Kaler', 'Sukajadi']);
 assert.equal(getInputType('locations.XLSX'), 'xlsx');
 assert.equal(getInputType('locations.csv'), 'csv');
-assert.equal(normalizeLocationKeyword('Kabupaten Aceh Barat'), 'Aceh Barat');
-assert.equal(normalizeLocationKeyword('kota Bandung'), 'Bandung');
-assert.equal(normalizeLocationKeyword('Kabupaten'), 'Kabupaten');
+assert.equal(normalizeLocationKeyword('1. Kabupaten Aceh Barat'), 'Aceh Barat');
+assert.equal(normalizeLocationKeyword('Kecamatan Cibeunying Kaler', 'kecamatan'), 'Cibeunying Kaler');
+assert.equal(normalizeLocationKeyword('Kabupaten Bandung', 'kecamatan'), '');
+assert.equal(normalizeLocationKeyword('Provinsi Jawa Barat'), '');
 assert.throws(() => getInputType('locations.txt'), /unsupported/i);
 const input = { value: '' };
 input.value = '/picked.csv';
@@ -46,4 +58,4 @@ try {
 
 const locations = await readExcelLocations('./daftar-kabupaten-kota-di-indonesia-excel.xlsx');
 assert.ok(locations.length > 0);
-assert.ok(locations.every((name) => /^(Kabupaten|Kota)\s+.+$/i.test(name)));
+assert.ok(locations.every((name) => !/^(Kabupaten|Kota|Kecamatan)\s+/i.test(name)));

@@ -1,6 +1,7 @@
 import { applyDefaultInput } from "./defaultInput.js";
 
 const csvPath = document.getElementById("csvPath");
+const locationLevel = document.getElementById("locationLevel");
 
 const selectCsv = document.getElementById("selectCsv");
 
@@ -170,6 +171,7 @@ startButton.addEventListener("click", async () => {
   addLog("🚀 Memulai scraper...");
 
   addLog(`📄 Input: ${csvPath.value}`);
+  addLog(`📍 Jenis lokasi: ${locationLevel.selectedOptions[0].textContent}`);
 
   setStatus("Berjalan", "running");
 
@@ -180,7 +182,7 @@ startButton.addEventListener("click", async () => {
   setProgress(0, 0);
 
   try {
-    await window.electronAPI.startScraping(csvPath.value);
+    await window.electronAPI.startScraping(csvPath.value, locationLevel.value);
   } catch (error) {
     console.error(error);
 

@@ -229,6 +229,7 @@ function extractLocations(csvText) {
 
 async function loadLocations() {
   const argumentPath = process.argv[2];
+  const locationLevel = process.argv[3] === "kecamatan" ? "kecamatan" : "kabupaten-kota";
 
   let inputPath;
 
@@ -248,11 +249,13 @@ async function loadLocations() {
 
   console.log("");
   console.log(`📁 Input ${inputType.toUpperCase()}: ${inputPath}`);
+  console.log(`📍 Jenis lokasi: ${locationLevel === "kecamatan" ? "Kecamatan" : "Kabupaten/Kota"}`);
 
   const locations = (inputType === "xlsx"
-    ? await readExcelLocations(inputPath)
+    ? await readExcelLocations(inputPath, locationLevel)
     : extractLocations(fs.readFileSync(inputPath, "utf8")))
-    .map(normalizeLocationKeyword);
+    .map((location) => normalizeLocationKeyword(location, locationLevel))
+    .filter(Boolean);
 
   // Dedupe case-insensitive: "Abar-Abir" dan "Abar-abir" adalah
   // lokasi yang SAMA, cuma beda kapitalisasi (biasanya karena CSV

@@ -219,6 +219,24 @@ body {
 |--------------------------------------------------------------------------
 */
 
+.location-level-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: var(--fb-text);
+  font-size: 14px;
+}
+
+.location-level-row select {
+  padding: 8px 12px;
+  border: 1px solid var(--fb-border);
+  border-radius: 8px;
+  background: var(--fb-bg);
+  color: var(--fb-text);
+  font-size: 14px;
+}
+
 .file-row {
   display: flex;
   gap: 10px;

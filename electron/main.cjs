@@ -78,7 +78,7 @@ ipcMain.handle("select-csv", async () => {
 // MULAI SCRAPING
 // ========================================
 
-ipcMain.handle("start-scraping", async (event, csvFilePath) => {
+ipcMain.handle("start-scraping", async (event, csvFilePath, locationLevel) => {
   if (scraperProcess) {
     throw new Error("Scraper sedang berjalan.");
   }
@@ -91,7 +91,9 @@ ipcMain.handle("start-scraping", async (event, csvFilePath) => {
   console.log("================================");
   console.log("START SCRAPER");
   console.log("================================");
+  const selectedLocationLevel = locationLevel === "kecamatan" ? "kecamatan" : "kabupaten-kota";
   console.log("CSV:", csvFilePath);
+  console.log("LOCATION LEVEL:", selectedLocationLevel);
 
   const scraperPath = path.join(__dirname, "../scraper.js");
 
@@ -119,7 +121,7 @@ ipcMain.handle("start-scraping", async (event, csvFilePath) => {
 
   console.log("OUTPUT DIR:", outputDir);
 
-  scraperProcess = spawn(process.execPath, [scraperPath, csvFilePath], {
+  scraperProcess = spawn(process.execPath, [scraperPath, csvFilePath, selectedLocationLevel], {
     cwd: outputDir,
 
     env: {
