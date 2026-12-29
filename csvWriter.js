@@ -39,7 +39,25 @@ const HEADERS = [
   "Status Scrape",
   "Status URL",
   "URL Marketplace",
+  "Level",
+  "Provinsi",
+  "Kabupaten/Kota",
+  "Kecamatan",
+  "Kelurahan/Desa",
+  "Kode Pos",
 ];
+
+function resolutionCells(record) {
+  const resolution = record.resolution ?? {};
+  return [
+    resolution.level ?? "",
+    resolution.provinsi ?? "",
+    resolution.kabupatenKota ?? "",
+    resolution.kecamatan ?? "",
+    resolution.desaKelurahan ?? "",
+    resolution.kodePos ?? "",
+  ];
+}
 
 /**
  * Convert scraper records into a flat, mudah-dibaca CSV.
@@ -55,6 +73,7 @@ const HEADERS = [
  *                    verifikasi apply+URL di-skip sepenuhnya
  */
 function recordRows(record) {
+  const meta = resolutionCells(record);
   if (record.results?.length) {
     return record.results.map((item) => [
       record.keyword,
@@ -65,10 +84,11 @@ function recordRows(record) {
       record.status,
       item.urlStatus ?? "",
       item.url ?? "",
+      ...meta,
     ]);
   }
 
-  return [[record.keyword, "", "", "", "", record.status, "", ""]];
+  return [[record.keyword, "", "", "", "", record.status, "", "", ...meta]];
 }
 
 export function initializeResultsCsv(outputFile) {

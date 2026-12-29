@@ -2,14 +2,17 @@ import { chromium } from "playwright";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { parse } from "csv-parse/sync";
 import { appendResultCsv, initializeResultsCsv } from "./csvWriter.js";
-import { readExcelLocations, getInputType, normalizeLocationKeyword } from "./excelInput.js";
+import { getInputType } from "./excelInput.js";
+import { prepareLocationEntries } from "./inputReader.js";
+import { writeJsonAtomic } from "./scraperStorage.js";
+import { formatProgressMessage } from "./renderer/progress.js";
 
 const FACEBOOK_URL = "https://www.facebook.com/marketplace/";
 
-const AUTOCOMPLETE_WAIT = 2000;
-const BETWEEN_LOCATION_WAIT = 1000;
+const AUTOCOMPLETE_TIMEOUT = 4000;
+const AUTOCOMPLETE_STABLE_MS = 250;
+const BETWEEN_LOCATION_WAIT = 200;
 
 const MAX_RETRIES = 2;
 const RETRY_DELAY = 2000;
@@ -124,112 +127,24 @@ function ask(question) {
 
 /*
 |--------------------------------------------------------------------------
-| CSV INPUT
+| INPUT LOKASI (Excel / CSV / teks) + RESOLUSI OTOMATIS
 |--------------------------------------------------------------------------
 */
 
-function detectDelimiter(csvText) {
-  const firstLine =
-    csvText.split(/\r?\n/).find((line) => line.trim().length > 0) || "";
+const LEVEL_LABELS = {
+  auto: "Otomatis (semua level)",
+  "kabupaten-kota": "Kabupaten/Kota",
+  kecamatan: "Kecamatan",
+  "kelurahan-desa": "Kelurahan/Desa",
+};
 
-  const candidates = [",", ";", "\t", "|"];
-
-  let bestDelimiter = ",";
-  let bestCount = 0;
-
-  for (const delimiter of candidates) {
-    const count = firstLine.split(delimiter).length - 1;
-
-    if (count > bestCount) {
-      bestDelimiter = delimiter;
-      bestCount = count;
-    }
-  }
-
-  return bestDelimiter;
-}
-
-function normalizeHeader(value) {
-  return String(value ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[\s_-]+/g, "");
-}
-
-function looksLikeHeader(row) {
-  const headers = [
-    "location",
-    "lokasi",
-    "city",
-    "kota",
-    "town",
-    "region",
-    "wilayah",
-    "place",
-  ];
-
-  return row.some((cell) => headers.includes(normalizeHeader(cell)));
-}
-
-function findLocationColumn(headers) {
-  const candidates = [
-    "location",
-    "lokasi",
-    "city",
-    "kota",
-    "town",
-    "region",
-    "wilayah",
-    "place",
-  ];
-
-  for (let i = 0; i < headers.length; i++) {
-    if (candidates.includes(normalizeHeader(headers[i]))) {
-      return i;
-    }
-  }
-
-  return null;
-}
-
-function extractLocations(csvText) {
-  const delimiter = detectDelimiter(csvText);
-
-  console.log(`📐 Delimiter: ${JSON.stringify(delimiter)}`);
-
-  const rows = parse(csvText, {
-    delimiter,
-    bom: true,
-    skip_empty_lines: true,
-    relax_column_count: true,
-    trim: true,
-  });
-
-  if (rows.length === 0) {
-    return [];
-  }
-
-  const firstRow = rows[0];
-
-  if (looksLikeHeader(firstRow)) {
-    const columnIndex = findLocationColumn(firstRow);
-
-    if (columnIndex === null) {
-      throw new Error("Kolom lokasi tidak ditemukan.");
-    }
-
-    return rows
-      .slice(1)
-      .map((row) => String(row[columnIndex] ?? "").trim())
-      .filter(Boolean);
-  }
-
-  return rows.map((row) => String(row[0] ?? "").trim()).filter(Boolean);
+function normalizeLevelArgument(value) {
+  return Object.hasOwn(LEVEL_LABELS, value) ? value : "auto";
 }
 
 async function loadLocations() {
   const argumentPath = process.argv[2];
-  const locationLevel = process.argv[3] === "kecamatan" ? "kecamatan" : "kabupaten-kota";
+  const locationLevel = normalizeLevelArgument(process.argv[3]);
 
   let inputPath;
 
@@ -242,54 +157,52 @@ async function loadLocations() {
     inputPath = path.resolve(await ask("> "));
   }
 
-  const inputType = getInputType(inputPath);
   if (!fs.existsSync(inputPath)) {
     throw new Error(`File tidak ditemukan:\n${inputPath}`);
   }
 
+  const inputType = getInputType(inputPath);
   console.log("");
   console.log(`📁 Input ${inputType.toUpperCase()}: ${inputPath}`);
-  console.log(`📍 Jenis lokasi: ${locationLevel === "kecamatan" ? "Kecamatan" : "Kabupaten/Kota"}`);
+  console.log(`📍 Jenis lokasi: ${LEVEL_LABELS[locationLevel]}`);
 
-  const locations = (inputType === "xlsx"
-    ? await readExcelLocations(inputPath, locationLevel)
-    : extractLocations(fs.readFileSync(inputPath, "utf8")))
-    .map((location) => normalizeLocationKeyword(location, locationLevel))
-    .filter(Boolean);
+  const entries = await prepareLocationEntries(
+    { filePath: inputPath },
+    locationLevel,
+  );
 
-  // Dedupe case-insensitive: "Abar-Abir" dan "Abar-abir" adalah
-  // lokasi yang SAMA, cuma beda kapitalisasi (biasanya karena CSV
-  // diisi manual/gabungan dari beberapa sumber). Set biasa
-  // ([...new Set(...)]) case-sensitive, jadi dua penulisan itu
-  // lolos sebagai 2 entri berbeda dan bikin bot memproses (dan
-  // klik Terapkan) lokasi yang sama berkali-kali.
-  const seenKeys = new Set();
-  const uniqueLocations = [];
+  const ambiguous = entries.filter(
+    (entry) => entry.resolutionStatus === "ambiguous",
+  );
+  const unknown = entries.filter(
+    (entry) => entry.resolutionStatus === "unknown",
+  );
 
-  for (const location of locations) {
-    const key = location.trim().toLowerCase().replace(/\s+/g, " ");
-
-    if (!seenKeys.has(key)) {
-      seenKeys.add(key);
-      uniqueLocations.push(location);
+  console.log(`📊 Total lokasi siap diproses: ${entries.length}`);
+  if (ambiguous.length > 0) {
+    console.log(
+      `⚠️ ${ambiguous.length} nama ambigu (tetap dicari apa adanya, lihat preview):`,
+    );
+    for (const entry of ambiguous.slice(0, 10)) {
+      console.log(`   - ${entry.source}: ${entry.note}`);
+    }
+    if (ambiguous.length > 10) {
+      console.log(`   ... dan ${ambiguous.length - 10} lainnya.`);
+    }
+  }
+  if (unknown.length > 0) {
+    console.log(
+      `⚠️ ${unknown.length} lokasi tidak ditemukan di data wilayah Indonesia:`,
+    );
+    for (const entry of unknown.slice(0, 10)) {
+      console.log(`   - ${entry.source}: ${entry.note}`);
+    }
+    if (unknown.length > 10) {
+      console.log(`   ... dan ${unknown.length - 10} lainnya.`);
     }
   }
 
-  if (uniqueLocations.length === 0) {
-    throw new Error("Tidak ada lokasi di dalam CSV.");
-  }
-
-  const duplicateCount = locations.length - uniqueLocations.length;
-
-  console.log(`📊 Total lokasi: ${uniqueLocations.length}`);
-
-  if (duplicateCount > 0) {
-    console.log(
-      `🧹 ${duplicateCount} baris duplikat (termasuk beda kapitalisasi) dibuang dari CSV.`,
-    );
-  }
-
-  return uniqueLocations;
+  return entries;
 }
 
 /*
@@ -299,11 +212,11 @@ async function loadLocations() {
 */
 
 function saveResults(results) {
-  fs.writeFileSync(OUTPUT_FILE, JSON.stringify(results, null, 2), "utf8");
+  writeJsonAtomic(OUTPUT_FILE, results);
 }
 
 function saveErrors(errors) {
-  fs.writeFileSync(ERROR_FILE, JSON.stringify(errors, null, 2), "utf8");
+  writeJsonAtomic(ERROR_FILE, errors);
 }
 
 /*
@@ -411,16 +324,73 @@ async function ensureLocationInput(page) {
 |--------------------------------------------------------------------------
 */
 
+async function waitForAutocomplete(page) {
+  const options = page.locator('[role="option"]:visible');
+  const startedAt = Date.now();
+  const deadline = startedAt + AUTOCOMPLETE_TIMEOUT;
+  let lastSignature = "";
+  let stableSince = 0;
+
+  while (Date.now() < deadline) {
+    const count = await options.count();
+
+    if (count > 0) {
+      let firstText = "";
+      try {
+        firstText = (await options.first().innerText())
+          .replace(/\s+/g, " ")
+          .trim();
+      } catch {
+        // Elemen bisa saja berubah saat dibaca; poll lagi.
+      }
+      const signature = `${count}|${firstText}`;
+
+      if (signature === lastSignature) {
+        if (
+          Date.now() - stableSince >= AUTOCOMPLETE_STABLE_MS &&
+          Date.now() - startedAt >= 150
+        ) {
+          return;
+        }
+      } else {
+        lastSignature = signature;
+        stableSince = Date.now();
+      }
+    } else {
+      lastSignature = "";
+      stableSince = 0;
+    }
+
+    await page.waitForTimeout(100);
+  }
+}
+
+async function readOptionValues(option) {
+  const spans = option.locator("span");
+  const spanCount = await spans.count();
+  const values = [];
+
+  for (let j = 0; j < spanCount; j++) {
+    const text = (await spans.nth(j).innerText()).replace(/\s+/g, " ").trim();
+
+    if (text && !values.includes(text)) {
+      values.push(text);
+    }
+  }
+
+  return {
+    name: values[0] ?? "",
+    detail: values[1] ?? "",
+  };
+}
+
 async function scrapeAutocomplete(page, locationInput, keyword) {
   await locationInput.click();
-
-  await locationInput.selectText();
-  await locationInput.fill("");
   await locationInput.fill(keyword);
 
   console.log(`⌨️ Input: ${keyword}`);
 
-  await page.waitForTimeout(AUTOCOMPLETE_WAIT);
+  await waitForAutocomplete(page);
 
   const options = page.locator('[role="option"]:visible');
   const count = await options.count();
@@ -438,26 +408,13 @@ async function scrapeAutocomplete(page, locationInput, keyword) {
   const seenSignatures = new Set();
 
   for (let i = 0; i < count; i++) {
-    const option = options.nth(i);
-    const spans = option.locator("span");
-    const spanCount = await spans.count();
-    const values = [];
+    const values = await readOptionValues(options.nth(i));
 
-    for (let j = 0; j < spanCount; j++) {
-      const text = (await spans.nth(j).innerText()).replace(/\s+/g, " ").trim();
-
-      if (text && !values.includes(text)) {
-        values.push(text);
-      }
-    }
-
-    if (values.length === 0) {
+    if (!values.name && !values.detail) {
       continue;
     }
 
-    const name = values[0] ?? "";
-    const detail = values[1] ?? "";
-    const signature = `${name}|||${detail}`.toLowerCase();
+    const signature = `${values.name}|||${values.detail}`.toLowerCase();
 
     if (seenSignatures.has(signature)) {
       continue;
@@ -465,7 +422,7 @@ async function scrapeAutocomplete(page, locationInput, keyword) {
 
     seenSignatures.add(signature);
 
-    results.push({ name, detail });
+    results.push(values);
   }
 
   if (count !== results.length) {
@@ -552,33 +509,18 @@ async function reopenAndFindOption(page, keyword, targetName, targetDetail) {
   const locationInput = await ensureLocationInput(page);
 
   await locationInput.click();
-  await locationInput.selectText();
-  await locationInput.fill("");
   await locationInput.fill(keyword);
 
-  await page.waitForTimeout(AUTOCOMPLETE_WAIT);
+  await waitForAutocomplete(page);
 
   const options = page.locator('[role="option"]:visible');
   const count = await options.count();
 
   for (let i = 0; i < count; i++) {
     const option = options.nth(i);
-    const spans = option.locator("span");
-    const spanCount = await spans.count();
-    const values = [];
+    const values = await readOptionValues(option);
 
-    for (let j = 0; j < spanCount; j++) {
-      const text = (await spans.nth(j).innerText()).replace(/\s+/g, " ").trim();
-
-      if (text && !values.includes(text)) {
-        values.push(text);
-      }
-    }
-
-    const name = values[0] ?? "";
-    const detail = values[1] ?? "";
-
-    if (name === targetName && detail === targetDetail) {
+    if (values.name === targetName && values.detail === targetDetail) {
       return option;
     }
   }
@@ -903,10 +845,59 @@ async function verifyOptionsWithUrl(
 |--------------------------------------------------------------------------
 */
 
-async function main() {
-  const results = [];
-  const errors = [];
+const results = [];
+const errors = [];
+let activeContext = null;
+let shuttingDown = false;
 
+async function closeBrowser() {
+  if (!activeContext) return;
+  const context = activeContext;
+  activeContext = null;
+  try {
+    await context.close();
+  } catch {
+    // Browser mungkin sudah tertutup manual oleh user.
+  }
+}
+
+function saveSnapshots() {
+  saveResults(results);
+  saveErrors(errors);
+}
+
+async function handleShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`⛔ ${signal} diterima — menyimpan progress dan menutup browser...`);
+  try {
+    saveSnapshots();
+  } catch (error) {
+    console.error(`⚠️ Gagal menyimpan snapshot: ${error.message}`);
+  }
+  await closeBrowser();
+  process.exit(0);
+}
+
+process.on("SIGTERM", () => {
+  void handleShutdown("SIGTERM");
+});
+process.on("SIGINT", () => {
+  void handleShutdown("SIGINT");
+});
+
+function buildResolution(entry) {
+  return {
+    level: entry.level ?? "",
+    provinsi: entry.provinsi ?? "",
+    kabupatenKota: entry.kabupatenKota ?? "",
+    kecamatan: entry.kecamatan ?? "",
+    desaKelurahan: entry.desaKelurahan ?? "",
+    kodePos: entry.kodePos ?? "",
+  };
+}
+
+async function main() {
   // URL yang sudah pernah "sukses dicek" sepanjang run ini —
   // dipakai untuk dedupe di verifyOptionsWithUrl().
   const seenUrls = new Set();
@@ -916,6 +907,7 @@ async function main() {
   // lokasi yang sama (mis. gara-gara CSV ada baris duplikat/beda
   // kapitalisasi) tidak diklik Terapkan berkali-kali.
   const seenSignatures = new Map();
+  let savedErrorCount = -1;
 
   try {
     console.log("");
@@ -934,14 +926,14 @@ async function main() {
     // datanya (cookies, login, dll) disimpan ke USER_DATA_DIR di disk.
     // Ini menggantikan chromium.launch() + browser.newContext() yang
     // lama, yang sesinya selalu hilang tiap browser ditutup.
-    const context = await chromium.launchPersistentContext(USER_DATA_DIR, {
+    activeContext = await chromium.launchPersistentContext(USER_DATA_DIR, {
       headless: false,
-      slowMo: 50,
       viewport: {
         width: 1366,
         height: 768,
       },
     });
+    const context = activeContext;
 
     const page = context.pages()[0] ?? (await context.newPage());
 
@@ -953,15 +945,33 @@ async function main() {
     console.log("✅ Marketplace terbuka.");
     console.log("🔐 Login Facebook jika diperlukan (cukup sekali saja).");
 
-    await page.waitForTimeout(5000);
-
     for (let i = 0; i < locations.length; i++) {
-      const keyword = locations[i];
+      if (shuttingDown) break;
+
+      const entry = locations[i];
+      const keyword = entry.keyword;
+
+      console.log(formatProgressMessage(i + 1, locations.length, keyword));
 
       console.log("");
       console.log("========================================");
       console.log(`📍 ${i + 1}/${locations.length}`);
       console.log(`🔎 ${keyword}`);
+      const hierarchy = [
+        entry.provinsi,
+        entry.kabupatenKota,
+        entry.kecamatan,
+        entry.desaKelurahan,
+        entry.kodePos ? `Kode Pos ${entry.kodePos}` : null,
+      ]
+        .filter(Boolean)
+        .join(" > ");
+      if (hierarchy) {
+        console.log(`🧭 ${hierarchy}`);
+      }
+      if (entry.resolutionStatus && entry.resolutionStatus !== "resolved") {
+        console.log(`⚠️ Status resolusi: ${entry.resolutionStatus} — ${entry.note}`);
+      }
       console.log("========================================");
 
       // Dibuka ulang tiap iterasi (bukan sekali di luar loop seperti
@@ -972,6 +982,7 @@ async function main() {
       const locationInput = await ensureLocationInput(page);
 
       const response = await scrapeWithRetry(page, locationInput, keyword);
+      const resolution = buildResolution(entry);
 
       if (response.success) {
         let finalResults = response.results;
@@ -999,6 +1010,7 @@ async function main() {
 
         const record = {
           keyword,
+          resolution,
           results: finalResults,
           resultCount: finalResults.length,
           status: "success",
@@ -1010,6 +1022,7 @@ async function main() {
       } else {
         const errorRecord = {
           keyword,
+          resolution,
           status: "failed",
           error: response.error,
         };
@@ -1020,20 +1033,35 @@ async function main() {
 
         results.push({
           keyword,
+          resolution,
           results: [],
           resultCount: 0,
           status: "failed",
         });
       }
 
-      saveResults(results);
-      saveErrors(errors);
       appendResultCsv(results[results.length - 1], CSV_OUTPUT_FILE);
 
-      console.log("💾 JSON + CSV progress tersimpan.");
+      const processed = i + 1;
+      const shouldSaveJson =
+        processed % 5 === 0 || processed === locations.length;
+      if (shouldSaveJson) {
+        saveResults(results);
+        console.log("💾 JSON progress tersimpan.");
+      }
+      if (errors.length !== savedErrorCount) {
+        saveErrors(errors);
+        savedErrorCount = errors.length;
+      }
+      console.log("💾 CSV progress tersimpan.");
 
-      await page.waitForTimeout(BETWEEN_LOCATION_WAIT);
+      if (i < locations.length - 1) {
+        await page.waitForTimeout(BETWEEN_LOCATION_WAIT);
+      }
     }
+
+    saveResults(results);
+    saveErrors(errors);
 
     const successCount = results.filter(
       (item) => item.status === "success",
@@ -1061,15 +1089,22 @@ async function main() {
     console.log(`💾 JSON    : ${OUTPUT_FILE}`);
     console.log(`⚠️ Errors  : ${ERROR_FILE}`);
     console.log("");
-    console.log("⏳ Browser tetap terbuka.");
+    console.log("✅ Browser ditutup.");
 
-    await new Promise(() => {});
+    await closeBrowser();
   } catch (error) {
     console.error("");
     console.error("❌ FATAL ERROR");
     console.error("----------------------------------------");
     console.error(error.message);
     console.error("----------------------------------------");
+    process.exitCode = 1;
+    try {
+      saveSnapshots();
+    } catch {
+      // Abaikan kegagalan snapshot saat fatal error.
+    }
+    await closeBrowser();
   }
 }
 
