@@ -35,13 +35,15 @@
 
       <main>
         <section class="card">
-          <h2><span class="step-dot">1</span> Input Excel/CSV</h2>
+          <h2><span class="step-dot">1</span> Input Lokasi</h2>
 
           <div class="location-level-row">
             <label for="locationLevel">Jenis lokasi</label>
             <select id="locationLevel">
-              <option value="kabupaten-kota" selected>Kabupaten/Kota</option>
+              <option value="auto" selected>Otomatis — semua level</option>
+              <option value="kabupaten-kota">Kabupaten/Kota</option>
               <option value="kecamatan">Kecamatan</option>
+              <option value="kelurahan-desa">Kelurahan/Desa</option>
             </select>
           </div>
 
@@ -55,6 +57,20 @@
 
             <button id="selectCsv" class="secondary">Pilih Excel/CSV</button>
           </div>
+
+          <label class="field-label" for="locationText">
+            Atau tempel kode pos / nama lokasi (satu per baris atau pisahkan koma)
+          </label>
+          <textarea
+            id="locationText"
+            rows="4"
+            placeholder="Contoh:&#10;60111&#10;Kecamatan Cibeunying Kaler&#10;Kota Bandung"
+          ></textarea>
+
+          <div id="previewSummary" class="preview-summary">
+            Preview lokasi akan tampil di sini.
+          </div>
+          <div id="previewList" class="preview-list"></div>
 
           <div class="buttons">
             <button id="startButton" class="primary">▶ Mulai Scraping</button>

@@ -9,8 +9,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   getDefaultInput: () => ipcRenderer.invoke("get-default-input"),
 
-  startScraping: (csvPath, locationLevel) => {
-    return ipcRenderer.invoke("start-scraping", csvPath, locationLevel);
+  previewInput: (payload) => {
+    return ipcRenderer.invoke("preview-input", payload);
+  },
+
+  startScraping: (payload) => {
+    return ipcRenderer.invoke("start-scraping", payload);
   },
 
   stopScraping: () => {

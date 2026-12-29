@@ -1,10 +1,54 @@
 const { app, BrowserWindow, ipcMain, dialog } = require("electron");
 
+const fs = require("fs");
 const path = require("path");
+const { pathToFileURL } = require("url");
 const { spawn } = require("child_process");
+const { createLineBuffer } = require("./lineBuffer.cjs");
 
 let mainWindow = null;
 let scraperProcess = null;
+let stopRequested = false;
+
+const ALLOWED_LEVELS = new Set([
+  "auto",
+  "kabupaten-kota",
+  "kecamatan",
+  "kelurahan-desa",
+]);
+
+function normalizeLevel(value) {
+  return ALLOWED_LEVELS.has(value) ? value : "auto";
+}
+
+function normalizePayload(payload) {
+  if (typeof payload === "string") {
+    return { filePath: payload, text: "", locationLevel: "auto" };
+  }
+  return {
+    filePath: typeof payload?.filePath === "string" ? payload.filePath : "",
+    text: typeof payload?.text === "string" ? payload.text : "",
+    locationLevel: normalizeLevel(payload?.locationLevel),
+  };
+}
+
+async function loadInputReader() {
+  const modulePath = path.join(__dirname, "../inputReader.js");
+  return import(pathToFileURL(modulePath).href);
+}
+
+function streamLines(stream, channel, logPrefix, consoleFn) {
+  const sendLine = (line) => {
+    if (!line) return;
+    consoleFn(logPrefix, line);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(channel, line);
+    }
+  };
+  const lineBuffer = createLineBuffer(sendLine);
+  stream.on("data", (chunk) => lineBuffer.push(chunk));
+  stream.on("end", () => lineBuffer.flush());
+}
 
 app.disableHardwareAcceleration();
 
@@ -33,9 +77,9 @@ function createWindow() {
 
   mainWindow.loadFile(htmlPath);
 
-  // Buka DevTools sementara untuk debugging.
-  // Nanti kita hapus sebelum packaging.
-  mainWindow.webContents.openDevTools();
+  if (!app.isPackaged || process.env.FB_SCRAPER_DEVTOOLS === "1") {
+    mainWindow.webContents.openDevTools();
+  }
 
   mainWindow.on("closed", () => {
     mainWindow = null;
@@ -75,24 +119,67 @@ ipcMain.handle("select-csv", async () => {
 });
 
 // ========================================
+// PREVIEW INPUT
+// ========================================
+
+ipcMain.handle("preview-input", async (_event, payload) => {
+  const source = normalizePayload(payload);
+  try {
+    const { prepareLocationEntries } = await loadInputReader();
+    const entries = await prepareLocationEntries(
+      { filePath: source.filePath, text: source.text },
+      source.locationLevel,
+    );
+    return { ok: true, entries };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+});
+
+// ========================================
 // MULAI SCRAPING
 // ========================================
 
-ipcMain.handle("start-scraping", async (event, csvFilePath, locationLevel) => {
+function killScraperProcess() {
+  if (!scraperProcess) return false;
+  stopRequested = true;
+
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/pid", String(scraperProcess.pid), "/T", "/F"], {
+      stdio: "ignore",
+    });
+  } else {
+    scraperProcess.kill("SIGTERM");
+  }
+  return true;
+}
+
+ipcMain.handle("start-scraping", async (_event, payload) => {
+  const source = normalizePayload(payload);
+
   if (scraperProcess) {
     throw new Error("Scraper sedang berjalan.");
   }
 
-  if (!csvFilePath) {
-    throw new Error("File Excel/CSV belum dipilih.");
+  const outputDir = app.getPath("userData");
+  fs.mkdirSync(outputDir, { recursive: true });
+
+  let inputPath = source.filePath;
+  if (source.text.trim()) {
+    inputPath = path.join(outputDir, "pasted-locations.txt");
+    fs.writeFileSync(inputPath, source.text, "utf8");
+  }
+
+  if (!inputPath) {
+    throw new Error("File Excel/CSV belum dipilih atau teks lokasi kosong.");
   }
 
   console.log("");
   console.log("================================");
   console.log("START SCRAPER");
   console.log("================================");
-  const selectedLocationLevel = locationLevel === "kecamatan" ? "kecamatan" : "kabupaten-kota";
-  console.log("CSV:", csvFilePath);
+  const selectedLocationLevel = source.locationLevel;
+  console.log("INPUT:", inputPath);
   console.log("LOCATION LEVEL:", selectedLocationLevel);
 
   const scraperPath = path.join(__dirname, "../scraper.js");
@@ -117,48 +204,36 @@ ipcMain.handle("start-scraping", async (event, csvFilePath, locationLevel) => {
   // WAJIB folder yang bisa ditulis — folder aplikasi yang sudah
   // di-package (app.asar) itu READ-ONLY, jadi tidak boleh dipakai
   // sebagai cwd buat scraper.js menyimpan file.
-  const outputDir = app.getPath("userData");
-
   console.log("OUTPUT DIR:", outputDir);
 
-  scraperProcess = spawn(process.execPath, [scraperPath, csvFilePath, selectedLocationLevel], {
-    cwd: outputDir,
+  stopRequested = false;
 
-    env: {
-      ...process.env,
-      ELECTRON_RUN_AS_NODE: "1",
+  scraperProcess = spawn(
+    process.execPath,
+    [scraperPath, inputPath, selectedLocationLevel],
+    {
+      cwd: outputDir,
+
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+      },
+
+      stdio: ["ignore", "pipe", "pipe"],
     },
-
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  );
 
   // ====================================
-  // STDOUT
+  // STDOUT / STDERR (line-buffered)
   // ====================================
 
-  scraperProcess.stdout.on("data", (data) => {
-    const message = data.toString();
-
-    console.log("[SCRAPER]", message);
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("scraper-log", message);
-    }
-  });
-
-  // ====================================
-  // STDERR
-  // ====================================
-
-  scraperProcess.stderr.on("data", (data) => {
-    const message = data.toString();
-
-    console.error("[SCRAPER ERROR]", message);
-
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("scraper-error", message);
-    }
-  });
+  streamLines(scraperProcess.stdout, "scraper-log", "[SCRAPER]", console.log);
+  streamLines(
+    scraperProcess.stderr,
+    "scraper-error",
+    "[SCRAPER ERROR]",
+    console.error,
+  );
 
   // ====================================
   // PROCESS ERROR
@@ -187,9 +262,13 @@ ipcMain.handle("start-scraping", async (event, csvFilePath, locationLevel) => {
   scraperProcess.on("close", (code) => {
     console.log("Scraper selesai. Exit code:", code);
 
+    const wasStopped = stopRequested;
+    stopRequested = false;
+
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("scraper-finished", {
         success: code === 0,
+        stopped: wasStopped,
         code,
       });
     }
@@ -216,7 +295,7 @@ ipcMain.handle("stop-scraping", async () => {
 
   console.log("Menghentikan scraper...");
 
-  scraperProcess.kill("SIGTERM");
+  killScraperProcess();
 
   return {
     stopped: true,
@@ -245,7 +324,7 @@ app.whenReady().then(() => {
 
 app.on("window-all-closed", () => {
   if (scraperProcess) {
-    scraperProcess.kill("SIGTERM");
+    killScraperProcess();
 
     scraperProcess = null;
   }

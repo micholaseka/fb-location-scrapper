@@ -1,7 +1,11 @@
 import { applyDefaultInput } from "./defaultInput.js";
+import { parseProgressMessage } from "./progress.js";
 
 const csvPath = document.getElementById("csvPath");
 const locationLevel = document.getElementById("locationLevel");
+const locationText = document.getElementById("locationText");
+const previewSummary = document.getElementById("previewSummary");
+const previewList = document.getElementById("previewList");
 
 const selectCsv = document.getElementById("selectCsv");
 
@@ -19,15 +23,13 @@ const progressPercent = document.getElementById("progressPercent");
 
 const logContainer = document.getElementById("logContainer");
 
+const MAX_LOG_LINES = 1200;
+const MAX_PREVIEW_ITEMS = 200;
+
 // ========================================
 // STATUS BADGE
 // ========================================
 
-/*
- * Set teks badge status SEKALIGUS warnanya. `state` menentukan
- * warna lewat atribut data-status yang sudah didefinisikan di
- * style.css (idle / ready / running / success / error / warning).
- */
 function setStatus(text, state = "idle") {
   status.textContent = text;
   status.dataset.status = state;
@@ -58,12 +60,24 @@ function classifyLog(line) {
   return "log-info";
 }
 
+function trimLogs() {
+  while (logContainer.children.length > MAX_LOG_LINES) {
+    logContainer.firstElementChild.remove();
+  }
+}
+
 function addLog(message) {
   const lines = String(message)
     .split("\n")
     .filter((line) => line.trim() !== "");
 
   for (const line of lines) {
+    const progress = parseProgressMessage(line);
+    if (progress) {
+      setProgress(progress.current, progress.total);
+      continue;
+    }
+
     const log = document.createElement("div");
 
     log.className = `log ${classifyLog(line)}`;
@@ -75,6 +89,7 @@ function addLog(message) {
     logContainer.appendChild(log);
   }
 
+  trimLogs();
   logContainer.scrollTop = logContainer.scrollHeight;
 }
 
@@ -93,34 +108,131 @@ function setProgress(current, total) {
 }
 
 // ========================================
-// PARSE PROGRESS DARI LOG
+// INPUT SOURCE & PREVIEW
 // ========================================
 
-function parseProgress(message) {
-  /*
-   * Mencari format seperti:
-   *
-   * 1/20
-   * 2/20
-   * 15/50
-   */
-
-  const match = String(message).match(/(\d+)\s*\/\s*(\d+)/);
-
-  if (!match) {
-    return;
+function currentSource() {
+  if (locationText.value.trim()) {
+    return { text: locationText.value, filePath: "" };
   }
-
-  const current = Number(match[1]);
-
-  const total = Number(match[2]);
-
-  if (Number.isNaN(current) || Number.isNaN(total)) {
-    return;
-  }
-
-  setProgress(current, total);
+  return { text: "", filePath: csvPath.value };
 }
+
+function renderPreviewMessage(text) {
+  previewSummary.textContent = text;
+  previewList.replaceChildren();
+}
+
+function levelLabel(entry) {
+  if (entry.level === "kabupaten-kota") return "Kabupaten/Kota";
+  if (entry.level === "kecamatan") return "Kecamatan";
+  if (entry.level === "kelurahan-desa") return "Kelurahan/Desa";
+  if (entry.level === "provinsi") return "Provinsi";
+  return "?";
+}
+
+function hierarchyLabel(entry) {
+  return [
+    entry.provinsi,
+    entry.kabupatenKota,
+    entry.kecamatan,
+    entry.desaKelurahan,
+    entry.kodePos ? `Kode Pos ${entry.kodePos}` : null,
+  ]
+    .filter(Boolean)
+    .join(" > ");
+}
+
+function renderPreview(entries) {
+  const resolved = entries.filter(
+    (entry) => entry.resolutionStatus === "resolved",
+  ).length;
+  const ambiguous = entries.filter(
+    (entry) => entry.resolutionStatus === "ambiguous",
+  ).length;
+  const unknown = entries.filter(
+    (entry) => entry.resolutionStatus === "unknown",
+  ).length;
+
+  const parts = [`${entries.length} lokasi siap diproses`];
+  parts.push(`${resolved} terdeteksi`);
+  if (ambiguous > 0) parts.push(`${ambiguous} ambigu`);
+  if (unknown > 0) parts.push(`${unknown} tidak ditemukan`);
+  previewSummary.textContent = parts.join(" · ");
+
+  previewList.replaceChildren();
+  for (const entry of entries.slice(0, MAX_PREVIEW_ITEMS)) {
+    const item = document.createElement("div");
+    item.className = `preview-item preview-${entry.resolutionStatus}`;
+
+    const left = document.createElement("span");
+    left.className = "preview-keyword";
+    left.textContent = `${entry.source} → ${entry.keyword}`;
+
+    const right = document.createElement("span");
+    right.className = "preview-meta";
+    const hierarchy = hierarchyLabel(entry);
+    right.textContent = entry.note
+      ? `${levelLabel(entry)} · ${entry.note}`
+      : hierarchy
+        ? `${levelLabel(entry)} · ${hierarchy}`
+        : levelLabel(entry);
+
+    item.append(left, right);
+    previewList.appendChild(item);
+  }
+
+  if (entries.length > MAX_PREVIEW_ITEMS) {
+    const more = document.createElement("div");
+    more.className = "preview-item";
+    more.textContent = `... dan ${entries.length - MAX_PREVIEW_ITEMS} lokasi lainnya.`;
+    previewList.appendChild(more);
+  }
+}
+
+let previewTimer = null;
+let previewSequence = 0;
+
+async function refreshPreview() {
+  const sequence = ++previewSequence;
+  const source = currentSource();
+
+  if (!source.text.trim() && !source.filePath) {
+    renderPreviewMessage("Belum ada input lokasi.");
+    return;
+  }
+
+  previewSummary.textContent = "⏳ Menghitung resolusi lokasi...";
+  previewList.replaceChildren();
+
+  try {
+    const result = await window.electronAPI.previewInput({
+      filePath: source.filePath,
+      text: source.text,
+      locationLevel: locationLevel.value,
+    });
+
+    if (sequence !== previewSequence) return;
+
+    if (!result.ok) {
+      renderPreviewMessage(`⚠️ ${result.error}`);
+      return;
+    }
+
+    renderPreview(result.entries);
+  } catch (error) {
+    if (sequence !== previewSequence) return;
+    renderPreviewMessage(`❌ Gagal membaca input: ${error.message}`);
+  }
+}
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(refreshPreview, 250);
+}
+
+locationText.addEventListener("input", schedulePreview);
+locationLevel.addEventListener("change", schedulePreview);
 
 // ========================================
 // DEFAULT INPUT + FILE PICKER
@@ -129,6 +241,7 @@ function parseProgress(message) {
 window.electronAPI.getDefaultInput().then((filePath) => {
   applyDefaultInput(csvPath, filePath);
   setStatus("Excel siap", "ready");
+  refreshPreview();
 });
 
 selectCsv.addEventListener("click", async () => {
@@ -144,10 +257,12 @@ selectCsv.addEventListener("click", async () => {
     }
 
     csvPath.value = filePath;
+    locationText.value = "";
 
     setStatus("Input siap", "ready");
 
     addLog(`✅ Input dipilih: ${filePath}`);
+    refreshPreview();
   } catch (error) {
     console.error(error);
 
@@ -160,8 +275,10 @@ selectCsv.addEventListener("click", async () => {
 // ========================================
 
 startButton.addEventListener("click", async () => {
-  if (!csvPath.value) {
-    addLog("⚠️ Pilih file Excel/CSV terlebih dahulu.");
+  const source = currentSource();
+
+  if (!source.text.trim() && !source.filePath) {
+    addLog("⚠️ Pilih file Excel/CSV atau tempel daftar lokasi terlebih dahulu.");
 
     setStatus("Pilih input", "warning");
 
@@ -170,7 +287,11 @@ startButton.addEventListener("click", async () => {
 
   addLog("🚀 Memulai scraper...");
 
-  addLog(`📄 Input: ${csvPath.value}`);
+  if (source.text.trim()) {
+    addLog("📝 Input: teks tempelan");
+  } else {
+    addLog(`📄 Input: ${source.filePath}`);
+  }
   addLog(`📍 Jenis lokasi: ${locationLevel.selectedOptions[0].textContent}`);
 
   setStatus("Berjalan", "running");
@@ -182,7 +303,11 @@ startButton.addEventListener("click", async () => {
   setProgress(0, 0);
 
   try {
-    await window.electronAPI.startScraping(csvPath.value, locationLevel.value);
+    await window.electronAPI.startScraping({
+      filePath: source.text.trim() ? "" : source.filePath,
+      text: source.text,
+      locationLevel: locationLevel.value,
+    });
   } catch (error) {
     console.error(error);
 
@@ -218,8 +343,6 @@ stopButton.addEventListener("click", async () => {
 
 window.electronAPI.onLog((message) => {
   addLog(message);
-
-  parseProgress(message);
 });
 
 // ========================================
@@ -239,7 +362,11 @@ window.electronAPI.onFinished((result) => {
 
   stopButton.disabled = true;
 
-  if (result.success) {
+  if (result.stopped) {
+    setStatus("Dihentikan", "warning");
+
+    addLog("⛔ Scraper dihentikan oleh pengguna.");
+  } else if (result.success) {
     setStatus("Selesai", "success");
 
     addLog("================================");
@@ -261,5 +388,7 @@ window.electronAPI.onFinished((result) => {
 setProgress(0, 0);
 
 setStatus("Siap", "idle");
+
+renderPreviewMessage("Preview lokasi akan tampil di sini.");
 
 addLog("🟢 Sistem siap digunakan.");
