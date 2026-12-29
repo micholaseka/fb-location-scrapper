@@ -31,6 +31,11 @@ assert.ok(scraper.includes("process.exitCode = 1"));
 assert.ok(!scraper.includes("new Promise(() => {})"));
 assert.ok(!scraper.includes("AUTOCOMPLETE_WAIT"));
 assert.ok(scraper.includes("waitForAutocomplete"));
+assert.ok(scraper.includes("waitForOptionsCleared"));
+assert.ok(scraper.includes("enterKeyword"));
+assert.ok(scraper.includes("findVisibleOption"));
+assert.ok(scraper.includes("FB_SCRAPER_CONTROL"));
+assert.ok(scraper.includes("if (shuttingDown)"));
 assert.ok(scraper.includes("process.on(\"SIGTERM\""));
 
 // Main process exposes preview, pasted-text file handoff, line-buffered logs.
@@ -42,6 +47,10 @@ assert.ok(main.includes('pasted-locations.txt'));
 assert.ok(main.includes('[scraperPath, inputPath, selectedLocationLevel]'));
 assert.ok(main.includes('createLineBuffer'));
 assert.ok(main.includes('app.isPackaged'));
+assert.ok(main.includes('proc.stdin.write("STOP\\n")'));
+assert.ok(main.includes('FB_SCRAPER_CONTROL: "1"'));
+assert.ok(main.includes('taskkill'));
+assert.ok(main.includes('setTimeout'));
 
 // Preload passes source descriptors through unchanged.
 assert.ok(preload.includes('previewInput: (payload)'));
@@ -63,6 +72,7 @@ assert.ok(renderer.includes('parseProgressMessage'));
 assert.ok(renderer.includes('startScraping({'));
 assert.ok(renderer.includes('locationLevel: locationLevel.value'));
 assert.ok(renderer.includes('text: locationText.value'));
+assert.ok(renderer.includes('"skipped"'));
 
 // Build includes resolver, reader, storage, and offline dataset.
 for (const file of [

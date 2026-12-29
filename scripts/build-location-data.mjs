@@ -100,7 +100,11 @@ async function main() {
   const outputPath = path.join(DATA_DIR, "indonesia-locations.json");
   const json = JSON.stringify(dataset);
   fs.writeFileSync(outputPath, json, "utf8");
-  fs.writeFileSync(path.join(DATA_DIR, "LICENSE-cahyadsn.txt"), `${license}\n`, "utf8");
+  fs.writeFileSync(
+    path.join(DATA_DIR, "LICENSE-cahyadsn.txt"),
+    `${license.replace(/\n+$/, "")}\n`,
+    "utf8",
+  );
 
   console.log(
     JSON.stringify({

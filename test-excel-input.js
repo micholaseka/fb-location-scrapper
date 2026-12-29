@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { locationsFromRows, getInputType, normalizeLocationKeyword, readExcelLocations } from './excelInput.js';
+import { locationsFromRows, getInputType, normalizeLocationKeyword, readExcelLocations, readExcelRawValues } from './excelInput.js';
 import { applyDefaultInput } from './renderer/defaultInput.js';
 
 const values = [
@@ -61,3 +61,27 @@ try {
 const locations = await readExcelLocations('./daftar-kabupaten-kota-di-indonesia-excel.xlsx');
 assert.ok(locations.length > 0);
 assert.ok(locations.every((name) => !/^(Kabupaten|Kota|Kecamatan)\s+/i.test(name)));
+
+const rawWorkbookDir = await mkdtemp(join(tmpdir(), 'excel-raw-'));
+try {
+  const ExcelJS = (await import('exceljs')).default;
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Sheet1');
+  sheet.addRow(['Location']);
+  sheet.addRow(['Kota Bandung']);
+  sheet.addRow([60111]);
+  sheet.addRow([{ formula: 'A3', result: 60112 }]);
+  sheet.getCell('A5').value = { richText: [{ text: 'Aceh ' }, { text: 'Barat' }] };
+  sheet.addRow(['Daftar Nama Kabupaten dan Kota']);
+  sheet.addRow(['sumber oleh www.example.test']);
+  const workbookPath = join(rawWorkbookDir, 'raw.xlsx');
+  await workbook.xlsx.writeFile(workbookPath);
+  assert.deepEqual(await readExcelRawValues(workbookPath), [
+    'Kota Bandung',
+    '60111',
+    '60112',
+    'Aceh Barat',
+  ]);
+} finally {
+  await rm(rawWorkbookDir, { recursive: true, force: true });
+}

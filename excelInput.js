@@ -38,19 +38,65 @@ export function locationsFromRows(values, locationLevel = 'kabupaten-kota') {
   return locations;
 }
 
+const HEADER_ALIASES = new Set([
+  'location',
+  'lokasi',
+  'city',
+  'kota',
+  'town',
+  'region',
+  'wilayah',
+  'place',
+  'nama',
+  'nama lokasi',
+  'kabupaten',
+  'kabupaten/kota',
+  'kecamatan',
+  'kelurahan',
+  'desa',
+  'no',
+  'nomor',
+]);
+
+function cellValueToText(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : '';
+  if (typeof value === 'object') {
+    if (Array.isArray(value.richText)) {
+      return value.richText
+        .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+        .join('')
+        .trim();
+    }
+    if ('result' in value) return cellValueToText(value.result);
+    if (typeof value.text === 'string') return value.text.trim();
+  }
+  return '';
+}
+
+function isNonLocationValue(text) {
+  const normalized = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!normalized) return true;
+  if (HEADER_ALIASES.has(normalized)) return true;
+  if (/^nama\s+(?:kabupaten|kota|kecamatan|kelurahan|desa|provinsi)(?:\/kota)?$/.test(normalized)) {
+    return true;
+  }
+  const withoutNumber = normalized.replace(/^\d+\.\s*/, '');
+  if (/^daftar\b/.test(withoutNumber)) return true;
+  if (/^sumber\s+(?:oleh|:)/.test(withoutNumber)) return true;
+  if (/https?:\/\/|www\./.test(withoutNumber)) return true;
+  return false;
+}
+
 export async function readExcelRawValues(filePath) {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(filePath);
   const worksheet = workbook.worksheets[0];
   const values = [];
   worksheet?.eachRow({ includeEmpty: false }, (row) => {
-    const value = row.getCell(1).value;
-    if (typeof value === 'string') {
-      const text = value.trim();
-      if (text) values.push(text);
-    } else if (typeof value === 'number') {
-      values.push(String(value));
-    }
+    const text = cellValueToText(row.getCell(1).value);
+    if (!isNonLocationValue(text)) values.push(text);
   });
   return values;
 }

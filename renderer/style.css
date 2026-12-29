@@ -331,6 +331,11 @@ body {
   background: var(--fb-red-tint);
 }
 
+.preview-item.preview-skipped {
+  background: var(--fb-bg);
+  opacity: 0.75;
+}
+
 button {
   border: none;
   border-radius: var(--radius-pill);

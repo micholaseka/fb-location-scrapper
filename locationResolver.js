@@ -9,7 +9,14 @@ const DATA_PATH = path.join(
 );
 
 const PREFIX_PATTERN =
-  /^(Kabupaten|Kab\.?|Kota|Kecamatan|Kec\.?|Kelurahan|Kel\.?|Desa|Kampung)\s+(.+)$/i;
+  /^(Kabupaten|Kab\.?|Kota|Kecamatan|Kec\.?|Kelurahan|Kel\.?|Desa|Kampung|Provinsi|Prov\.?)\s+(.+)$/i;
+
+const PROVINCE_ALIASES = new Map([
+  ["dki jakarta", "daerah khusus ibukota jakarta"],
+  ["jakarta", "daerah khusus ibukota jakarta"],
+  ["di yogyakarta", "daerah istimewa yogyakarta"],
+  ["diy", "daerah istimewa yogyakarta"],
+]);
 
 let cachedData = null;
 const indexCache = new WeakMap();
@@ -52,6 +59,9 @@ function parsePrefix(cleaned) {
   if (token === "kota") {
     return { level: "kabupaten-kota", regencyType: "kota", name };
   }
+  if (token === "provinsi" || token === "prov") {
+    return { level: "provinsi", name };
+  }
   if (token === "kecamatan" || token === "kec") {
     return { level: "kecamatan", name };
   }
@@ -67,10 +77,17 @@ function parsePrefix(cleaned) {
 }
 
 function buildIndex(data) {
-  const provinces = data.provinsi.map((name, provIdx) => ({ name, provIdx }));
-  const regencies = data.kabupatenKota.map(([provIdx, officialName], regIdx) => {
+  const provinces = data.provinsi.map((rawName, provIdx) => {
+    const name = String(rawName).trim();
+    return { name, provIdx, key: normalizeNameKey(name) };
+  });
+  const regencies = data.kabupatenKota.map(([provIdx, rawName], regIdx) => {
+    const officialName = String(rawName).trim();
     const type = /^Kabupaten\s+/i.test(officialName) ? "kabupaten" : "kota";
-    const baseName = officialName.replace(/^(Kabupaten|Kota)\s+/i, "");
+    const baseName = officialName.replace(
+      /^(Kabupaten|Kota)\s+(?:Administrasi\s+)?/i,
+      "",
+    );
     return {
       name: baseName,
       officialName,
@@ -81,20 +98,26 @@ function buildIndex(data) {
       officialKey: normalizeNameKey(officialName),
     };
   });
-  const districts = data.kecamatan.map(([regIdx, name], distIdx) => ({
-    name,
-    regIdx,
-    distIdx,
-    key: normalizeNameKey(name),
-  }));
-  const villages = data.desaKelurahan.map(
-    ([distIdx, name, postal], vilIdx) => ({
+  const districts = data.kecamatan.map(([regIdx, rawName], distIdx) => {
+    const name = String(rawName).trim();
+    return {
       name,
-      postal,
+      regIdx,
       distIdx,
-      vilIdx,
       key: normalizeNameKey(name),
-    }),
+    };
+  });
+  const villages = data.desaKelurahan.map(
+    ([distIdx, rawName, postal], vilIdx) => {
+      const name = String(rawName).trim();
+      return {
+        name,
+        postal,
+        distIdx,
+        vilIdx,
+        key: normalizeNameKey(name),
+      };
+    },
   );
 
   const regencyBaseCounts = new Map();
@@ -128,7 +151,7 @@ function buildIndex(data) {
   };
 
   for (const province of provinces) {
-    addName(normalizeNameKey(province.name), {
+    addName(province.key, {
       level: "provinsi",
       provIdx: province.provIdx,
     });
@@ -157,6 +180,13 @@ function buildIndex(data) {
     else postalIndex.set(village.postal, [village.vilIdx]);
   }
 
+  const officialRegencyIndex = new Map();
+  for (const regency of regencies) {
+    const list = officialRegencyIndex.get(regency.officialKey);
+    if (list) list.push(regency.regIdx);
+    else officialRegencyIndex.set(regency.officialKey, [regency.regIdx]);
+  }
+
   return {
     data,
     provinces,
@@ -168,6 +198,7 @@ function buildIndex(data) {
     villageCounts,
     nameIndex,
     postalIndex,
+    officialRegencyIndex,
   };
 }
 
@@ -292,68 +323,180 @@ function unknownEntry(source, note) {
   });
 }
 
+function skippedEntry(source, note) {
+  return baseEntry(source, source, {
+    resolutionStatus: "skipped",
+    note,
+  });
+}
+
+function candidateSummary(candidates) {
+  const counts = {};
+  for (const candidate of candidates) {
+    counts[candidate.level] = (counts[candidate.level] ?? 0) + 1;
+  }
+  return Object.entries(counts)
+    .map(([level, count]) => `${level}: ${count}`)
+    .join(", ");
+}
+
+function resolveCandidates(index, candidates, source, filterLevel) {
+  const filtered =
+    filterLevel === "auto"
+      ? candidates
+      : candidates.filter((candidate) => candidate.level === filterLevel);
+
+  if (filtered.length === 0) {
+    return [
+      skippedEntry(
+        source,
+        `Tidak cocok dengan filter level ${filterLevel} (kandidat: ${candidateSummary(candidates)}).`,
+      ),
+    ];
+  }
+
+  if (filtered.length === 1) {
+    return [entryFromCandidate(index, filtered[0], source)];
+  }
+
+  return [
+    baseEntry(source, source, {
+      resolutionStatus: "ambiguous",
+      note: `${filtered.length} kandidat (${candidateSummary(filtered)})`,
+    }),
+  ];
+}
+
+function resolvePrefixed(index, prefix, source, filterLevel) {
+  const key = normalizeNameKey(prefix.name);
+
+  if (prefix.level === "provinsi") {
+    const lookupKey = PROVINCE_ALIASES.get(key) ?? key;
+    const matches = index.provinces.filter(
+      (province) => province.key === lookupKey,
+    );
+    if (matches.length === 0) {
+      return [unknownEntry(source, `Lokasi "${prefix.name}" tidak ditemukan.`)];
+    }
+    if (filterLevel !== "auto" && filterLevel !== "provinsi") {
+      return [
+        skippedEntry(
+          source,
+          `Tidak cocok dengan filter level ${filterLevel}.`,
+        ),
+      ];
+    }
+    return matches.map((province) =>
+      entryFromProvince(index, province.provIdx, source),
+    );
+  }
+
+  if (prefix.level === "kabupaten-kota") {
+    const matches = index.regencies.filter(
+      (regency) => regency.key === key && regency.type === prefix.regencyType,
+    );
+    if (matches.length === 0) {
+      return [unknownEntry(source, `Lokasi "${prefix.name}" tidak ditemukan.`)];
+    }
+    if (filterLevel !== "auto" && filterLevel !== "kabupaten-kota") {
+      return [
+        skippedEntry(
+          source,
+          `Tidak cocok dengan filter level ${filterLevel}.`,
+        ),
+      ];
+    }
+    return matches.map((regency) =>
+      entryFromRegency(index, regency.regIdx, source),
+    );
+  }
+
+  if (prefix.level === "kecamatan") {
+    const matches = index.districts.filter(
+      (district) => district.key === key,
+    );
+    if (matches.length === 0) {
+      return [unknownEntry(source, `Lokasi "${prefix.name}" tidak ditemukan.`)];
+    }
+    if (filterLevel !== "auto" && filterLevel !== "kecamatan") {
+      return [
+        skippedEntry(
+          source,
+          `Tidak cocok dengan filter level ${filterLevel}.`,
+        ),
+      ];
+    }
+    return matches.map((district) =>
+      entryFromDistrict(index, district.distIdx, source),
+    );
+  }
+
+  const matches = index.villages.filter((village) => village.key === key);
+  if (matches.length === 0) {
+    return [unknownEntry(source, `Lokasi "${prefix.name}" tidak ditemukan.`)];
+  }
+  if (filterLevel !== "auto" && filterLevel !== "kelurahan-desa") {
+    return [
+      skippedEntry(source, `Tidak cocok dengan filter level ${filterLevel}.`),
+    ];
+  }
+  return matches.map((village) =>
+    entryFromVillage(index, village.vilIdx, source),
+  );
+}
+
 function resolveSingle(index, cleaned, filterLevel) {
   const source = cleaned;
 
   if (/^\d{5}$/.test(cleaned)) {
-    if (filterLevel !== "auto") return [];
     const villages = index.postalIndex.get(cleaned) ?? [];
     if (villages.length === 0) {
       return [unknownEntry(source, `Kode pos ${cleaned} tidak ditemukan.`)];
     }
-    return villages.map((vilIdx) => entryFromVillage(index, vilIdx, source, cleaned));
-  }
-
-  const prefix = parsePrefix(cleaned);
-  if (prefix) {
-    if (filterLevel !== "auto" && filterLevel !== prefix.level) return [];
-
-    const key = normalizeNameKey(prefix.name);
-
-    if (prefix.level === "kabupaten-kota") {
-      const matches = index.regencies.filter(
-        (regency) =>
-          regency.key === key && regency.type === prefix.regencyType,
-      );
-      if (matches.length === 0) {
-        return [
-          unknownEntry(source, `Lokasi "${prefix.name}" tidak ditemukan.`),
-        ];
-      }
-      return matches.map((regency) =>
-        entryFromRegency(index, regency.regIdx, source),
-      );
+    if (filterLevel !== "auto" && filterLevel !== "kelurahan-desa") {
+      return [
+        skippedEntry(
+          source,
+          `Kode pos ${cleaned} tidak cocok dengan filter level ${filterLevel} (kandidat: kelurahan-desa).`,
+        ),
+      ];
     }
-
-    if (prefix.level === "kecamatan") {
-      const matches = index.districts.filter(
-        (district) => district.key === key,
-      );
-      if (matches.length === 0) {
-        return [
-          unknownEntry(source, `Lokasi "${prefix.name}" tidak ditemukan.`),
-        ];
-      }
-      return matches.map((district) =>
-        entryFromDistrict(index, district.distIdx, source),
-      );
-    }
-
-    const matches = index.villages.filter((village) => village.key === key);
-    if (matches.length === 0) {
-      return [unknownEntry(source, `Lokasi "${prefix.name}" tidak ditemukan.`)];
-    }
-    return matches.map((village) =>
-      entryFromVillage(index, village.vilIdx, source),
+    return villages.map((vilIdx) =>
+      entryFromVillage(index, vilIdx, source, cleaned),
     );
   }
 
   const key = normalizeNameKey(cleaned);
-  const allCandidates = index.nameIndex.get(key) ?? [];
-  const candidates =
-    filterLevel === "auto"
-      ? allCandidates
-      : allCandidates.filter((candidate) => candidate.level === filterLevel);
+
+  // Exact official regency names (e.g. "Kota Padang", "Kabupaten Bandung",
+  // "Kota Administrasi Jakarta Selatan") must win over prefix parsing.
+  const officialRegencies = index.officialRegencyIndex.get(key) ?? [];
+  if (officialRegencies.length > 0) {
+    if (filterLevel !== "auto" && filterLevel !== "kabupaten-kota") {
+      return [
+        skippedEntry(source, `Tidak cocok dengan filter level ${filterLevel}.`),
+      ];
+    }
+    return officialRegencies.map((regIdx) =>
+      entryFromRegency(index, regIdx, source),
+    );
+  }
+
+  // Real dataset names that begin with a prefix token ("Kampung Paya",
+  // "Kota Palak", "Kota Baru", ...) must resolve as their own name before
+  // trying to interpret the first word as a type prefix.
+  const exactCandidates = index.nameIndex.get(key) ?? [];
+  if (exactCandidates.length > 0) {
+    return resolveCandidates(index, exactCandidates, source, filterLevel);
+  }
+
+  const prefix = parsePrefix(cleaned);
+  if (prefix) {
+    return resolvePrefixed(index, prefix, source, filterLevel);
+  }
+
+  const aliasKey = PROVINCE_ALIASES.get(key) ?? key;
+  const candidates = index.nameIndex.get(aliasKey) ?? [];
 
   if (candidates.length === 0) {
     return [
@@ -366,24 +509,7 @@ function resolveSingle(index, cleaned, filterLevel) {
     ];
   }
 
-  if (candidates.length === 1) {
-    return [entryFromCandidate(index, candidates[0], source)];
-  }
-
-  const counts = {};
-  for (const candidate of candidates) {
-    counts[candidate.level] = (counts[candidate.level] ?? 0) + 1;
-  }
-  const summary = Object.entries(counts)
-    .map(([level, count]) => `${level}: ${count}`)
-    .join(", ");
-
-  return [
-    baseEntry(source, cleaned, {
-      resolutionStatus: "ambiguous",
-      note: `${candidates.length} kandidat (${summary})`,
-    }),
-  ];
+  return resolveCandidates(index, candidates, source, filterLevel);
 }
 
 export function resolveLocationEntries(rawValues, options = {}) {

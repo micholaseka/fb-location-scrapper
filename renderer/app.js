@@ -153,11 +153,15 @@ function renderPreview(entries) {
   const unknown = entries.filter(
     (entry) => entry.resolutionStatus === "unknown",
   ).length;
+  const skipped = entries.filter(
+    (entry) => entry.resolutionStatus === "skipped",
+  ).length;
 
-  const parts = [`${entries.length} lokasi siap diproses`];
+  const parts = [`${entries.length} lokasi terbaca`];
   parts.push(`${resolved} terdeteksi`);
   if (ambiguous > 0) parts.push(`${ambiguous} ambigu`);
   if (unknown > 0) parts.push(`${unknown} tidak ditemukan`);
+  if (skipped > 0) parts.push(`${skipped} dilewati (filter level)`);
   previewSummary.textContent = parts.join(" · ");
 
   previewList.replaceChildren();

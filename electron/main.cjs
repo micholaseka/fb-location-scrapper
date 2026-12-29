@@ -96,13 +96,13 @@ ipcMain.handle("get-default-input", () =>
 
 ipcMain.handle("select-csv", async () => {
   const result = await dialog.showOpenDialog({
-    title: "Pilih File Excel/CSV",
+    title: "Pilih File Excel/CSV/TXT",
     properties: ["openFile"],
 
     filters: [
       {
-        name: "Excel/CSV Files",
-        extensions: ["xlsx", "csv"],
+        name: "Excel/CSV/TXT Files",
+        extensions: ["xlsx", "csv", "txt"],
       },
       {
         name: "All Files",
@@ -141,16 +141,41 @@ ipcMain.handle("preview-input", async (_event, payload) => {
 // ========================================
 
 function killScraperProcess() {
-  if (!scraperProcess) return false;
+  const proc = scraperProcess;
+  if (!proc) return false;
   stopRequested = true;
 
-  if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(scraperProcess.pid), "/T", "/F"], {
-      stdio: "ignore",
-    });
-  } else {
-    scraperProcess.kill("SIGTERM");
+  let sentGracefully = false;
+  if (proc.stdin && !proc.stdin.destroyed && !proc.stdin.writableEnded) {
+    try {
+      proc.stdin.write("STOP\n");
+      sentGracefully = true;
+    } catch {
+      sentGracefully = false;
+    }
   }
+
+  const forceKill = () => {
+    if (proc.exitCode !== null) return;
+    if (process.platform === "win32") {
+      spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], {
+        stdio: "ignore",
+      });
+    } else {
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        // Proses mungkin sudah selesai.
+      }
+    }
+  };
+
+  if (!sentGracefully) {
+    forceKill();
+  } else {
+    setTimeout(forceKill, 5000);
+  }
+
   return true;
 }
 
@@ -217,11 +242,16 @@ ipcMain.handle("start-scraping", async (_event, payload) => {
       env: {
         ...process.env,
         ELECTRON_RUN_AS_NODE: "1",
+        FB_SCRAPER_CONTROL: "1",
       },
 
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     },
   );
+
+  scraperProcess.stdin.on("error", () => {
+    // Pipe bisa tertutup lebih dulu saat proses sudah selesai.
+  });
 
   // ====================================
   // STDOUT / STDERR (line-buffered)

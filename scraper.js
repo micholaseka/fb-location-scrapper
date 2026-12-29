@@ -171,14 +171,31 @@ async function loadLocations() {
     locationLevel,
   );
 
-  const ambiguous = entries.filter(
+  const skipped = entries.filter(
+    (entry) => entry.resolutionStatus === "skipped",
+  );
+  const processable = entries.filter(
+    (entry) => entry.resolutionStatus !== "skipped",
+  );
+  const ambiguous = processable.filter(
     (entry) => entry.resolutionStatus === "ambiguous",
   );
-  const unknown = entries.filter(
+  const unknown = processable.filter(
     (entry) => entry.resolutionStatus === "unknown",
   );
 
-  console.log(`📊 Total lokasi siap diproses: ${entries.length}`);
+  console.log(`📊 Total lokasi siap diproses: ${processable.length}`);
+  if (skipped.length > 0) {
+    console.log(
+      `⏭️ ${skipped.length} lokasi dilewati karena tidak cocok dengan filter level:`,
+    );
+    for (const entry of skipped.slice(0, 10)) {
+      console.log(`   - ${entry.source}: ${entry.note}`);
+    }
+    if (skipped.length > 10) {
+      console.log(`   ... dan ${skipped.length - 10} lainnya.`);
+    }
+  }
   if (ambiguous.length > 0) {
     console.log(
       `⚠️ ${ambiguous.length} nama ambigu (tetap dicari apa adanya, lihat preview):`,
@@ -202,7 +219,13 @@ async function loadLocations() {
     }
   }
 
-  return entries;
+  if (processable.length === 0) {
+    throw new Error(
+      "Tidak ada lokasi yang dapat diproses pada level yang dipilih.",
+    );
+  }
+
+  return processable;
 }
 
 /*
@@ -324,32 +347,64 @@ async function ensureLocationInput(page) {
 |--------------------------------------------------------------------------
 */
 
-async function waitForAutocomplete(page) {
+async function readOptionsSignature(options) {
+  try {
+    const count = await options.count();
+    if (count === 0) return "";
+    const texts = (await options.allInnerTexts()).map((text) =>
+      text.replace(/\s+/g, " ").trim(),
+    );
+    return `${count}|${texts.join("\u0001")}`;
+  } catch {
+    return "";
+  }
+}
+
+async function waitForOptionsCleared(page, timeout = 800) {
   const options = page.locator('[role="option"]:visible');
-  const startedAt = Date.now();
-  const deadline = startedAt + AUTOCOMPLETE_TIMEOUT;
+  const deadline = Date.now() + timeout;
+
+  while (Date.now() < deadline) {
+    try {
+      if ((await options.count()) === 0) return true;
+    } catch {
+      // Coba lagi sampai batas waktu.
+    }
+    await page.waitForTimeout(80);
+  }
+  return false;
+}
+
+async function enterKeyword(page, locationInput, keyword) {
+  await locationInput.click();
+  try {
+    await locationInput.fill("");
+  } catch {
+    // Abaikan; fill keyword di bawah tetap dicoba.
+  }
+  await waitForOptionsCleared(page);
+
+  const options = page.locator('[role="option"]:visible');
+  const staleSignature = await readOptionsSignature(options);
+
+  await locationInput.fill(keyword);
+  console.log(`⌨️ Input: ${keyword}`);
+
+  return staleSignature;
+}
+
+async function waitForAutocomplete(page, staleSignature = "") {
+  const options = page.locator('[role="option"]:visible');
+  const deadline = Date.now() + AUTOCOMPLETE_TIMEOUT;
   let lastSignature = "";
   let stableSince = 0;
 
   while (Date.now() < deadline) {
-    const count = await options.count();
+    const signature = await readOptionsSignature(options);
 
-    if (count > 0) {
-      let firstText = "";
-      try {
-        firstText = (await options.first().innerText())
-          .replace(/\s+/g, " ")
-          .trim();
-      } catch {
-        // Elemen bisa saja berubah saat dibaca; poll lagi.
-      }
-      const signature = `${count}|${firstText}`;
-
+    if (signature && signature !== staleSignature) {
       if (signature === lastSignature) {
-        if (
-          Date.now() - stableSince >= AUTOCOMPLETE_STABLE_MS &&
-          Date.now() - startedAt >= 150
-        ) {
+        if (Date.now() - stableSince >= AUTOCOMPLETE_STABLE_MS) {
           return;
         }
       } else {
@@ -363,6 +418,22 @@ async function waitForAutocomplete(page) {
 
     await page.waitForTimeout(100);
   }
+}
+
+async function findVisibleOption(page, targetName, targetDetail) {
+  const options = page.locator('[role="option"]:visible');
+  const count = await options.count();
+
+  for (let i = 0; i < count; i++) {
+    const option = options.nth(i);
+    const values = await readOptionValues(option);
+
+    if (values.name === targetName && values.detail === targetDetail) {
+      return option;
+    }
+  }
+
+  return null;
 }
 
 async function readOptionValues(option) {
@@ -385,12 +456,9 @@ async function readOptionValues(option) {
 }
 
 async function scrapeAutocomplete(page, locationInput, keyword) {
-  await locationInput.click();
-  await locationInput.fill(keyword);
+  const staleSignature = await enterKeyword(page, locationInput, keyword);
 
-  console.log(`⌨️ Input: ${keyword}`);
-
-  await waitForAutocomplete(page);
+  await waitForAutocomplete(page, staleSignature);
 
   const options = page.locator('[role="option"]:visible');
   const count = await options.count();
@@ -456,6 +524,13 @@ async function scrapeWithRetry(page, locationInput, keyword) {
     } catch (error) {
       lastError = error;
 
+      if (shuttingDown) {
+        return {
+          success: false,
+          error: "Scraper dihentikan.",
+        };
+      }
+
       console.error(`❌ Percobaan ${attempt} gagal:`);
       console.error(error.message);
 
@@ -507,25 +582,11 @@ async function scrapeWithRetry(page, locationInput, keyword) {
  */
 async function reopenAndFindOption(page, keyword, targetName, targetDetail) {
   const locationInput = await ensureLocationInput(page);
+  const staleSignature = await enterKeyword(page, locationInput, keyword);
 
-  await locationInput.click();
-  await locationInput.fill(keyword);
+  await waitForAutocomplete(page, staleSignature);
 
-  await waitForAutocomplete(page);
-
-  const options = page.locator('[role="option"]:visible');
-  const count = await options.count();
-
-  for (let i = 0; i < count; i++) {
-    const option = options.nth(i);
-    const values = await readOptionValues(option);
-
-    if (values.name === targetName && values.detail === targetDetail) {
-      return option;
-    }
-  }
-
-  return null;
+  return findVisibleOption(page, targetName, targetDetail);
 }
 
 /**
@@ -731,19 +792,13 @@ async function verifyOptionsWithUrl(
 
     let option = null;
 
-    if (i === 0) {
-      // Opsi PERTAMA: dropdown autocomplete kemungkinan besar masih
-      // terbuka dari proses scrape sebelumnya (scrapeAutocomplete)
-      // untuk keyword yang sama persis — jadi TIDAK perlu ketik ulang
-      // keyword-nya lagi, cukup ambil opsi yang sedang tampil di
-      // layar. Ini yang sebelumnya bikin bot "mencari 2x" walau
-      // hasil autocomplete cuma 1.
-      const currentOptions = page.locator('[role="option"]:visible');
-      const stillOpen = (await currentOptions.count()) > 0;
-
-      if (stillOpen) {
-        option = currentOptions.nth(0);
-      }
+    // Dropdown autocomplete pertama mungkin masih terbuka dari proses
+    // scrape sebelumnya. Cocokkan name+detail dulu supaya tidak
+    // mengambil opsi lama yang kebetulan masih tampil.
+    try {
+      option = await findVisibleOption(page, item.name, item.detail);
+    } catch {
+      option = null;
     }
 
     if (!option) {
@@ -885,6 +940,15 @@ process.on("SIGTERM", () => {
 process.on("SIGINT", () => {
   void handleShutdown("SIGINT");
 });
+
+if (process.env.FB_SCRAPER_CONTROL === "1") {
+  const control = readline.createInterface({ input: process.stdin });
+  control.on("line", (line) => {
+    if (line.trim().toUpperCase() === "STOP") {
+      void handleShutdown("STOP");
+    }
+  });
+}
 
 function buildResolution(entry) {
   return {
@@ -1093,6 +1157,11 @@ async function main() {
 
     await closeBrowser();
   } catch (error) {
+    if (shuttingDown) {
+      await closeBrowser();
+      return;
+    }
+
     console.error("");
     console.error("❌ FATAL ERROR");
     console.error("----------------------------------------");
