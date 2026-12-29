@@ -1,19 +1,18 @@
-name: Build FB Location Scrapper
+name: Build Windows Installer
 
 permissions:
   contents: write
 
-# Jalan otomatis kalau ada tag versi baru (mis. v1.2.1), dan juga
-# bisa dipicu manual lewat tab "Actions" di GitHub tanpa perlu tag
-# dulu (workflow_dispatch) — enak buat testing.
+# Jalan otomatis saat tag versi semver di-push (mis. v1.2.2, v1.3.0).
+# Bisa juga dipicu manual lewat tab "Actions" untuk testing tanpa tag.
 on:
   push:
     tags:
-      - "v*"
+      - "v*.*.*"
   workflow_dispatch: {}
 
 jobs:
-  build:
+  build-windows:
     runs-on: windows-latest
 
     steps:
@@ -24,22 +23,30 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+          cache: npm
 
       # `npm ci` menjalankan hook postinstall dan mengunduh Chromium
       # untuk runner Windows langsung ke node_modules.
       - name: Install dependencies + Chromium
         run: npm ci
 
+      # Samakan versi installer dengan tag release (v1.2.2 -> 1.2.2).
+      - name: Sync package version with tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          npm version $version --no-git-tag-version --allow-same-version
+
       # CSC_IDENTITY_AUTO_DISCOVERY=false -> supaya electron-builder
       # tidak coba cari sertifikat code-signing (kita belum pakai
-      # sertifikat berbayar). Tanpa ini, build Windows kadang gagal
-      # karena electron-builder nyariin certificate yang tidak ada.
-      - name: Build installer
+      # sertifikat berbayar).
+      - name: Build Windows NSIS installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npm run build:win
 
-      - name: Upload artifact
+      - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: fb-location-scrapper-windows
@@ -47,18 +54,19 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-windows
     runs-on: ubuntu-latest
     steps:
-      - name: Download build artifacts
+      - name: Download Windows installer
         uses: actions/download-artifact@v4
         with:
+          name: fb-location-scrapper-windows
           path: release-assets
-          merge-multiple: true
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: release-assets/*
+          files: release-assets/*.exe
+          fail_on_unmatched_files: true
