@@ -28,8 +28,12 @@
       "electron/**/*",
       "renderer/**/*",
       "scraper.js",
+      "scraperStorage.js",
       "excelInput.js",
+      "inputReader.js",
+      "locationResolver.js",
       "daftar-kabupaten-kota-di-indonesia-excel.xlsx",
+      "data/**/*",
       "csvWriter.js",
       "package.json"
     ],
