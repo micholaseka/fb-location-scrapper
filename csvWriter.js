@@ -19,15 +19,11 @@ function escapeCsvValue(value) {
 | KOLOM CSV
 |--------------------------------------------------------------------------
 |
-| "Kota Terverifikasi" & "Radius" diambil dari teks biru
-| "📍 <kota> · <radius>" yang tampil di Marketplace setelah lokasi
-| di-apply (dibaca oleh readActiveLocationLabel() di scraper.js) —
-| ini dianggap sebagai kota RESMI dari hasil autocomplete tersebut,
-| bukan sekadar teks mentah dari dropdown autocomplete.
-|
-| Kolom ini HANYA terisi untuk keyword yang lolos verifikasi
-| apply+URL (hasil autocomplete <= 2). Untuk keyword yang di-skip
-| dari verifikasi (>2 hasil), kolom ini dikosongkan.
+| Scraper berjalan dalam mode autocomplete-only: bot hanya
+| menangkap daftar saran dari dropdown autocomplete Facebook dan
+| tidak mengklik opsi maupun tombol Terapkan. Karena itu kolom
+| "Kota Terverifikasi", "Radius", "Status URL", dan "URL Marketplace"
+| tetap dipertahankan untuk kompatibilitas format, tetapi kosong.
 |
 */
 const HEADERS = [
@@ -62,15 +58,8 @@ function resolutionCells(record) {
 /**
  * Convert scraper records into a flat, mudah-dibaca CSV.
  * Satu hasil autocomplete = satu baris CSV.
- *
- * "Status URL" yang mungkin muncul:
- *   - "new"       -> URL baru, sukses dicek
- *   - "duplicate" -> lokasi ini sudah pernah di-apply sebelumnya
- *                    di run yang sama (URL atau signature-nya sama)
- *   - "not_found" -> opsi autocomplete tidak ketemu lagi saat verifikasi
- *   - "error"     -> proses verifikasi gagal (detail error ada di JSON)
- *   - "" (kosong) -> keyword ini punya >2 hasil autocomplete, jadi
- *                    verifikasi apply+URL di-skip sepenuhnya
+ * Field verifikasi lama (activeCity/activeRadius/urlStatus/url)
+ * didukung jika ada, tetapi kosong pada mode autocomplete-only.
  */
 function recordRows(record) {
   const meta = resolutionCells(record);

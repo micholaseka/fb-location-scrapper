@@ -33,7 +33,17 @@ assert.ok(!scraper.includes("AUTOCOMPLETE_WAIT"));
 assert.ok(scraper.includes("waitForAutocomplete"));
 assert.ok(scraper.includes("waitForOptionsCleared"));
 assert.ok(scraper.includes("enterKeyword"));
-assert.ok(scraper.includes("findVisibleOption"));
+assert.ok(scraper.includes("autocomplete-only"));
+// Autocomplete-only mode: never click suggestions, Apply, or verify URLs.
+assert.ok(!scraper.includes("verifyOptionsWithUrl"));
+assert.ok(!scraper.includes("applyOptionAndGetUrl"));
+assert.ok(!scraper.includes("reopenAndFindOption"));
+assert.ok(!scraper.includes("readActiveLocationLabel"));
+assert.ok(!scraper.includes("waitForMarketplaceReady"));
+assert.ok(!scraper.includes("findVisibleOption"));
+assert.ok(!scraper.includes("APPLY_BUTTON_NAME"));
+assert.ok(!scraper.includes("VERIFY_MAX_RESULTS"));
+assert.ok(!scraper.includes("URL_CHANGE_TIMEOUT"));
 assert.ok(scraper.includes("FB_SCRAPER_CONTROL"));
 assert.ok(scraper.includes("if (shuttingDown)"));
 assert.ok(scraper.includes("process.on(\"SIGTERM\""));

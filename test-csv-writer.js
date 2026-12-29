@@ -30,6 +30,19 @@ try {
     ],
   }, outputFile);
   appendResultCsv({
+    keyword: "AutocompleteOnly",
+    status: "success",
+    resolution: {
+      level: "kecamatan",
+      provinsi: "Jawa Barat",
+      kabupatenKota: "Kota Bandung",
+      kecamatan: "Sukolilo",
+      desaKelurahan: "",
+      kodePos: "",
+    },
+    results: [{ name: "Sukolilo, Jawa Timur", detail: "12 orang pernah singgah di sini" }],
+  }, outputFile);
+  appendResultCsv({
     keyword: "Empty",
     status: "failed",
     results: [],
@@ -47,6 +60,23 @@ try {
   assert.equal(csv.match(/Keyword Dicari/g)?.length, 1);
   assert.ok(csv.includes('Jakarta,"Jakarta, Barat","Detail ""one""",Jakarta,10 km,success,new,https://example.test/1,kabupaten-kota,DKI Jakarta,Kota Jakarta,,,\r\n'));
   assert.ok(csv.includes("Jakarta,Jakarta Timur,Detail two,,,success,duplicate,https://example.test/2,kabupaten-kota,DKI Jakarta,Kota Jakarta,,,\r\n"));
+  const autoRow = [
+    "AutocompleteOnly",
+    '"Sukolilo, Jawa Timur"',
+    "12 orang pernah singgah di sini",
+    "",
+    "",
+    "success",
+    "",
+    "",
+    "kecamatan",
+    "Jawa Barat",
+    "Kota Bandung",
+    "Sukolilo",
+    "",
+    "",
+  ].join(",");
+  assert.ok(csv.includes(`${autoRow}\r\n`));
   const failedRow = ["Empty", "", "", "", "", "failed", "", "", "", "", "", "", "", ""].join(",");
   assert.ok(csv.endsWith(`${failedRow}\r\n`));
 } finally {
