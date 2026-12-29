@@ -5,6 +5,7 @@ export function getInputType(filePath) {
   const extension = extname(filePath).toLowerCase();
   if (extension === '.xlsx') return 'xlsx';
   if (extension === '.csv') return 'csv';
+  if (extension === '.txt') return 'text';
   throw new Error(`Unsupported input file extension: ${extension || '(none)'}`);
 }
 
@@ -35,6 +36,23 @@ export function locationsFromRows(values, locationLevel = 'kabupaten-kota') {
     }
   }
   return locations;
+}
+
+export async function readExcelRawValues(filePath) {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(filePath);
+  const worksheet = workbook.worksheets[0];
+  const values = [];
+  worksheet?.eachRow({ includeEmpty: false }, (row) => {
+    const value = row.getCell(1).value;
+    if (typeof value === 'string') {
+      const text = value.trim();
+      if (text) values.push(text);
+    } else if (typeof value === 'number') {
+      values.push(String(value));
+    }
+  });
+  return values;
 }
 
 export async function readExcelLocations(filePath, locationLevel = 'kabupaten-kota') {
